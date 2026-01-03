@@ -1,0 +1,325 @@
+index.html
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Lumina Connect</title>
+    
+    <!-- 1. Estilos: Tailwind CSS (Diseño) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Configuración de Tailwind para animaciones personalizadas -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    animation: {
+                        'fade-in': 'fadeIn 0.3s ease-out',
+                        'slide-in': 'slideIn 0.3s ease-out',
+                    },
+                    keyframes: {
+                        fadeIn: {
+                            '0%': { opacity: '0' },
+                            '100%': { opacity: '1' },
+                        },
+                        slideIn: {
+                            '0%': { transform: 'translateY(10px)', opacity: '0' },
+                            '100%': { transform: 'translateY(0)', opacity: '1' },
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <!-- Estilos CSS extra para barras de desplazamiento -->
+    <style>
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 10px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.2); }
+        body { overscroll-behavior-y: none; } /* Prevenir rebote en móvil */
+    </style>
+</head>
+<body class="bg-black text-white h-screen overflow-hidden">
+    
+    <!-- Contenedor donde React montará la app -->
+    <div id="root"></div>
+
+    <!-- 2. Lógica: Import map para usar React y Firebase directamente desde la web -->
+    <script type="importmap">
+        {
+            "imports": {
+                "react": "https://esm.sh/react@18.2.0",
+                "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+                "lucide-react": "https://esm.sh/lucide-react@0.344.0",
+                "firebase/app": "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js",
+                "firebase/auth": "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js",
+                "firebase/firestore": "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js"
+            }
+        }
+    </script>
+
+    <!-- 3. Código JavaScript de la Aplicación -->
+    <script type="module">
+        import React, { useState, useEffect, useRef } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { 
+            Send, Mic, Image as ImageIcon, Smile, MoreVertical, Phone, Video, Search, ArrowLeft,
+            Circle, Heart, Settings, Zap, Ghost, Plus, Sparkles, BrainCircuit, X, Languages, MessageSquarePlus, CheckCheck
+        } from 'lucide-react';
+        
+        import { initializeApp } from 'firebase/app';
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
+        import { getFirestore, collection, addDoc, onSnapshot, query, serverTimestamp } from 'firebase/firestore';
+
+        // --- INICIO CONFIGURACIÓN ---
+        
+        // NOTA: En un entorno real, estas variables se inyectan. 
+        // Si copias este archivo a tu PC, asegúrate de poner tu config de Firebase aquí si no usas el entorno de prueba.
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+            // Pon aquí tu config de firebase si lo usas localmente:
+            // apiKey: "...", authDomain: "...", projectId: "...", ...
+        };
+        
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const apiKey = ""; // API Key de Gemini (se inyecta en runtime o pon la tuya aquí)
+
+        // Inicializar Firebase (Solo si hay config válida)
+        let app, auth, db;
+        try {
+            app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+        } catch (e) {
+            console.log("Esperando configuración de Firebase...");
+        }
+
+        // --- FIN CONFIGURACIÓN ---
+
+        // Función Helper para Gemini API
+        const callGemini = async (prompt) => {
+            try {
+                const response = await fetch(
+                    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+                    }
+                );
+                const data = await response.json();
+                return data.candidates?.[0]?.content?.parts?.[0]?.text || "No se pudo generar respuesta.";
+            } catch (error) {
+                console.error("Gemini Error:", error);
+                return "Error de conexión con IA.";
+            }
+        };
+
+        // Datos Mock
+        const MOCK_STORIES = [
+            { id: 1, name: 'Tu Historia', img: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Felix', self: true },
+            { id: 2, name: 'Sofia', img: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Sofia', active: true },
+            { id: 3, name: 'Mateo', img: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Mateo', active: true },
+            { id: 4, name: 'Ana', img: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Ana', active: false },
+        ];
+
+        const THEMES = {
+            neon: { name: 'Neon Cyber', primary: 'bg-cyan-500', text: 'text-cyan-400', gradient: 'from-slate-900 via-purple-900 to-slate-900' },
+            sunset: { name: 'Sunset Vibe', primary: 'bg-orange-500', text: 'text-orange-400', gradient: 'from-rose-900 via-orange-900 to-slate-900' },
+            forest: { name: 'Zen Nature', primary: 'bg-emerald-500', text: 'text-emerald-400', gradient: 'from-green-900 via-teal-900 to-slate-900' },
+        };
+
+        // --- COMPONENTE PRINCIPAL (APP) ---
+        function App() {
+            const [user, setUser] = useState(null);
+            const [messages, setMessages] = useState([]);
+            const [inputText, setInputText] = useState('');
+            const [currentTheme, setCurrentTheme] = useState('neon');
+            const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+            const [activeChat, setActiveChat] = useState('global');
+            const [ghostMode, setGhostMode] = useState(false);
+            
+            // Estados IA
+            const [isGenerating, setIsGenerating] = useState(false);
+            const [showMagicMenu, setShowMagicMenu] = useState(false);
+            const [summary, setSummary] = useState(null);
+            const [showSummaryModal, setShowSummaryModal] = useState(false);
+            const [smartReplies, setSmartReplies] = useState([]);
+            const [isGettingReplies, setIsGettingReplies] = useState(false);
+            const [translations, setTranslations] = useState({});
+
+            const scrollRef = useRef(null);
+
+            // Autenticación
+            useEffect(() => {
+                if (!auth) return;
+                const initAuth = async () => {
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                };
+                initAuth();
+                return onAuthStateChanged(auth, setUser);
+            }, []);
+
+            // Cargar Mensajes
+            useEffect(() => {
+                if (!user || !db) return;
+                const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'lumina_messages'));
+                const unsubscribe = onSnapshot(q, (snapshot) => {
+                    let msgs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    msgs.sort((a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+                    setMessages(msgs);
+                    setTimeout(() => scrollRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+                });
+                return () => unsubscribe();
+            }, [user]);
+
+            const handleSendMessage = async (e) => {
+                e?.preventDefault();
+                if (!inputText.trim() || !user || !db) return;
+                const text = inputText;
+                setInputText('');
+                setSmartReplies([]);
+                try {
+                    await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'lumina_messages'), {
+                        text: text,
+                        uid: user.uid,
+                        sender: ghostMode ? 'Anónimo' : `Usuario ${user.uid.slice(0, 4)}`,
+                        avatar: ghostMode ? 'https://api.dicebear.com/7.x/bottts/svg?seed=Ghost' : `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.uid}`,
+                        createdAt: serverTimestamp(),
+                        likes: 0,
+                        type: 'text'
+                    });
+                } catch (err) { console.error(err); }
+            };
+
+            // Lógica IA
+            const handleMagicRewrite = async (style) => {
+                if (!inputText.trim()) return;
+                setIsGenerating(true);
+                setShowMagicMenu(false);
+                let prompt = `Reescribe esto en español (${style}): "${inputText}"`;
+                const result = await callGemini(prompt);
+                setInputText(result.replace(/^"|"$/g, '').trim());
+                setIsGenerating(false);
+            };
+
+            const handleSmartReplies = async () => {
+                if (messages.length === 0) return;
+                setIsGettingReplies(true);
+                const chatHistory = messages.slice(-10).map(m => `${m.sender}: ${m.text}`).join('\n');
+                const prompt = `Genera 3 respuestas breves y naturales (max 5 palabras) para esta conversación. Separadas por |. \n\n${chatHistory}`;
+                try {
+                    const result = await callGemini(prompt);
+                    setSmartReplies(result.split('|').map(r => r.trim()).filter(r => r.length > 0).slice(0,3));
+                } catch(e) {}
+                setIsGettingReplies(false);
+            };
+
+            const handleTranslate = async (msgId, text) => {
+                if (translations[msgId]) {
+                    const newTrans = {...translations}; delete newTrans[msgId]; setTranslations(newTrans); return;
+                }
+                const prompt = `Traduce al español: "${text}"`;
+                const result = await callGemini(prompt);
+                setTranslations(prev => ({ ...prev, [msgId]: result.replace(/^"|"$/g, '').trim() }));
+            };
+            
+            const handleSummarizeChat = async () => {
+                if (messages.length === 0) return;
+                setIsGenerating(true);
+                setShowSummaryModal(true);
+                const chatHistory = messages.slice(-20).map(m => `${m.sender}: ${m.text}`).join('\n');
+                const prompt = `Resume esta conversación en 3 puntos clave (español):\n${chatHistory}`;
+                const result = await callGemini(prompt);
+                setSummary(result);
+                setIsGenerating(false);
+            };
+
+            const themeColors = THEMES[currentTheme];
+
+            // --- RENDERIZADO (JSX) ---
+            return React.createElement('div', { className: `flex h-screen w-full text-white overflow-hidden bg-gradient-to-br ${themeColors.gradient} transition-all duration-700` },
+                // Sidebar
+                React.createElement('div', { className: `${isSidebarOpen ? 'w-full md:w-80 lg:w-96' : 'hidden md:flex md:w-20'} flex-shrink-0 flex flex-col border-r border-white/10 bg-black/20 backdrop-blur-xl transition-all duration-300 relative z-20` },
+                    React.createElement('div', { className: "p-4 flex items-center justify-between" },
+                        React.createElement('div', { className: "flex items-center gap-2" },
+                            React.createElement('div', { className: `w-8 h-8 rounded-full ${themeColors.primary} flex items-center justify-center animate-pulse` },
+                                React.createElement(Zap, { size: 18, className: "text-white" })
+                            ),
+                            isSidebarOpen && React.createElement('h1', { className: "font-bold text-xl tracking-wider" }, "Lumina")
+                        ),
+                        React.createElement('button', { onClick: () => setIsSidebarOpen(!isSidebarOpen), className: "p-2 hover:bg-white/10 rounded-full md:hidden" },
+                            React.createElement(ArrowLeft, { size: 20 })
+                        )
+                    ),
+                    isSidebarOpen && React.createElement('div', { className: "px-4 pb-4 overflow-x-auto no-scrollbar" },
+                        React.createElement('div', { className: "flex gap-4" },
+                            MOCK_STORIES.map(story => 
+                                React.createElement('div', { key: story.id, className: "flex flex-col items-center gap-1 cursor-pointer group" },
+                                    React.createElement('div', { className: `w-14 h-14 rounded-full p-[2px] ${story.active ? 'bg-gradient-to-tr from-yellow-400 to-fuchsia-600' : 'bg-gray-700'}` },
+                                        React.createElement('img', { src: story.img, className: "w-full h-full rounded-full border-2 border-black object-cover" })
+                                    ),
+                                    React.createElement('span', { className: "text-xs text-gray-400" }, story.name)
+                                )
+                            )
+                        )
+                    ),
+                    React.createElement('div', { className: "flex-1 overflow-y-auto px-2 space-y-1" },
+                         React.createElement('div', { onClick: () => { setActiveChat('global'); if(window.innerWidth < 768) setIsSidebarOpen(false); }, className: `p-3 rounded-xl cursor-pointer flex items-center gap-3 ${activeChat === 'global' ? 'bg-white/10 border border-white/5' : 'hover:bg-white/5 border-transparent'}` },
+                            React.createElement('div', { className: `w-12 h-12 rounded-full ${themeColors.primary} flex items-center justify-center font-bold` }, "#"),
+                            isSidebarOpen && React.createElement('div', null,
+                                React.createElement('h3', { className: "font-semibold" }, "Lumina Global"),
+                                React.createElement('p', { className: "text-sm text-gray-400 truncate" }, messages.length > 0 ? messages[messages.length-1]?.text : '...')
+                            )
+                        )
+                    ),
+                    React.createElement('div', { className: "p-4 border-t border-white/10 flex items-center justify-between bg-black/30" },
+                        React.createElement('div', { className: "flex items-center gap-3" },
+                            React.createElement('img', { src: `https://api.dicebear.com/7.x/avataaars/svg?seed=${user?.uid || 'guest'}`, className: "w-10 h-10 rounded-full bg-white/10" }),
+                            isSidebarOpen && React.createElement('div', { className: "flex flex-col" },
+                                React.createElement('span', { className: "text-sm font-medium" }, ghostMode ? 'Fantasma' : 'Tú'),
+                                React.createElement('span', { className: "text-xs text-green-400" }, "● Online")
+                            )
+                        ),
+                        isSidebarOpen && React.createElement('button', { 
+                            onClick: () => setCurrentTheme(prev => { const keys = Object.keys(THEMES); return keys[(keys.indexOf(prev) + 1) % keys.length]; }),
+                            className: "p-2 hover:bg-white/10 rounded-full" 
+                        }, React.createElement(Settings, { size: 18 }))
+                    )
+                ),
+                // Main Chat
+                React.createElement('div', { className: `flex-1 flex flex-col relative bg-black/40 backdrop-blur-md ${isSidebarOpen ? 'hidden md:flex' : 'flex'}` },
+                    React.createElement('div', { className: "h-16 border-b border-white/10 flex items-center justify-between px-6 bg-white/5" },
+                        React.createElement('div', { className: "flex items-center gap-4" },
+                            React.createElement('button', { onClick: () => setIsSidebarOpen(true), className: "md:hidden" }, React.createElement(ArrowLeft, {})),
+                            React.createElement('div', null,
+                                React.createElement('h2', { className: "font-bold text-lg" }, "Lumina Global"),
+                                React.createElement('p', { className: `text-xs ${themeColors.text}` }, "Gemini AI Activo ✨")
+                            )
+                        ),
+                        React.createElement('div', { className: "flex items-center gap-2" },
+                            React.createElement('button', { onClick: handleSummarizeChat, className: "hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-indigo-600 text-xs font-bold" }, React.createElement(BrainCircuit, { size: 14 }), "Resumir"),
+                            React.createElement('button', { onClick: () => setGhostMode(!ghostMode), className: `p-2 rounded-full ${ghostMode ? 'bg-white text-black' : 'hover:bg-white/10'}` }, React.createElement(Ghost, { size: 20 }))
+                        )
+                    ),
+                    React.createElement('div', { className: "flex-1 overflow-y-auto p-4 space-y-6 custom-scrollbar" },
+                        messages.map((msg, idx) => {
+                            const isMe = msg.uid === user?.uid;
+                            const isTranslated = !!translations[msg.id];
+                            return React.createElement('div', { key: msg.id, className: `flex w-full group ${isMe ? 'justify-end' : 'justify-start'} animate-fade-in` },
+                                React.createElement('div', { className: "max-w-[80%] relative" },
+                                    !isMe && React.createElement('p', { className: "text-[10px] text-gray-400 ml-1 mb-1" }, msg.sender),
+                                    React.createElement('div', { className: `px-4 py-2.5 rounded-2xl text-sm shadow-sm relative group/bubble ${isMe ? `${themeColors.primary} text-white rounded-br-none` : 'bg-white/10 backdrop-blur-md rounded-bl-none border border-white/5'} ${isTranslated ? 'ring-2 ring-indigo-500' : ''}` },
+                                        isTranslated ? React.createElement('div', null, 
+                                            React.createElement('p', { className: "italic" }, translations[msg.id]),
+                                            React.createElement('div', { className: "flex items-center gap-1 mt-1 text-[10px] text-indigo-300 font-bold" }, React.createElement(Languages, { size: 10 }), " TRADUCIDO")
+                                        ) : msg.text,
+                                        !isMe && React.createElement('button', { onClick: () => handleTranslate(msg.id, msg.text), className: "absolute -right-8 top-1 opacity-0 group-hover/bubble:opacity-100 p-1.5 hover:bg-white/10 rounded-full" }, React.createElement(Languages, { size: 
